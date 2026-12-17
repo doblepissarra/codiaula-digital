@@ -305,6 +305,8 @@ body{margin:0}
 .sheet .ln { border-bottom: 1.5px solid var(--line); height: 28px; } .sheet .dbox { border: 2px dashed var(--line); border-radius: 10px; height: 120px; margin-top: 6px; background: var(--surface); }
 .sh-tb { border-collapse: collapse; width: 100%; background: var(--surface); } .sh-tb th, .sh-tb td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; font-size: 13px; } .sh-tb td { height: 30px; }
 .sheet .chk { margin: 0; } a.btn { text-decoration: none; color: inherit; }
+.pauta { margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 8px; } .pauta summary { cursor: pointer; font-weight: 700; color: var(--accent-text); } .pauta ul { margin: 2px 0 6px; padding-left: 20px; }
+.sheet.nec { background: var(--accent-soft); } .sh-st { margin: 4px 0; padding-left: 22px; } .sh-st li { margin-bottom: 6px; }
 table.tools { min-width: 0; } .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .family { background: var(--surface); border-bottom: 1px solid var(--line); }
 .family-in { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 8px; }
@@ -679,13 +681,16 @@ function validate(f) {
 }
 
 /* ---------- Prompt (sense memòria: tot surt del formulari) ---------- */
-function buildPrompt(f) {
+const KEYS = { dossier: ["titol", "subtitol", "resum", "context", "producte_final", "temporitzacio", "metodologia", "competencies_clau", "descriptors_cd", "competencies_especifiques", "sabers", "objectius", "eines", "seguretat", "instruments", "connexions"], aula: ["sessions", "recursos_alumnat", "materials_necessaris", "materials_imprimibles", "dua", "rubrica"] };
+function buildPrompt(f, part) {
   const lv = levelById(f.stage, f.level), a = areaById(f.stage, f.area), a2 = f.area2 && f.area2 !== f.area ? areaById(f.stage, f.area2) : null;
   const others = AREAS[f.stage].filter((x) => x.id !== f.area && (!a2 || x.id !== a2.id)).map((x) => x.label).join("; ");
   const fm = f.formats.map(fmtById).filter(Boolean), dur = DURATIONS.find((d) => d.v === f.duration) || DURATIONS[2];
   const eco = ECO[f.eco] || ECO.google, ref = CURR_REF[f.stage][f.area], ref2 = a2 ? CURR_REF[f.stage][a2.id] : "";
   const L = [];
   L.push("Ets assessor pedagògic del Departament d'Educació de Catalunya, especialista en competència digital. Dissenya UNA situació d'aprenentatge (unitat didàctica) nova, per al professorat, a partir només de les dades d'aquest encàrrec. No existeix cap proposta ni conversa anterior: no n'aprofitis cap contingut. Segueix el currículum vigent (Decret 175/2022, LOMLOE).");
+  if (part === "dossier") L.push("PART D'AQUEST ENCÀRREC: genera només la PLANIFICACIÓ de la situació (context, competències, criteris, sabers, objectius, eines, avaluació general). Les sessions i els materials es demanaran després.");
+  if (part === "aula") L.push("PART D'AQUEST ENCÀRREC: la planificació ja està feta (te la dono al final). Genera només la SEQÜÈNCIA DE SESSIONS amb pauta per al professorat, els recursos, els materials i l'avaluació, coherents amb aquesta planificació.");
   L.push("");
   L.push("ETAPA: " + STAGE_NAME[f.stage] + ". " + (f.stage === "pri" ? "CICLE: " : "CURS: ") + lv.name + ". NIVELL DINS DEL " + (f.stage === "pri" ? "CICLE" : "CURS") + ": " + f.depth + ".");
   L.push("MATÈRIA / ÀREA ÚNICA: " + a.label + ". Continguts propis: " + a.scope + ".");
@@ -709,38 +714,55 @@ function buildPrompt(f) {
   if (f.stage === "eso") L.push(DIGI_ESO);
   L.push(CLAUS);
   L.push("");
+  const age = f.stage === "pri" ? "és Primària: ús guiat i en entorns supervisats, textos breus, passos molt concrets" + (f.level === "inicial" ? "; al primer cicle l'alumnat escriu molt poc i el docent modela cada pas" : "") + ", comptes sempre del centre i gestionats pel professorat." : "és ESO: autonomia creixent, treball per equips amb rols, ús crític i responsable, i comptes del centre.";
+  const common = [
+    "Eines: fes servir només " + (f.eco === "neutre" ? "tipus d'eina genèrics" : "eines de l'ecosistema triat") + " i funcions que existeixen. No inventis botons, menús ni versions. Si una funció pot dependre de la configuració del centre o de l'edat de l'alumnat, indica-ho.",
+    "Edat: " + age,
+    "Privadesa i seguretat: no demanis dades personals de l'alumnat; fes servir dades i casos fictis. Indica permisos de compartició (visualització, comentari, edició) i el que cal tenir present amb comptes, imatges i publicació.",
+    "Comprova que tota dada, resposta o exemple és correcte. El català ha de ser correcte i natural. Llenguatge inclusiu: «el professorat», «l'alumnat»; si t'adreces al docent en singular, «professor/a» o «mestre/a», mai només el masculí.",
+    "IMPORTANT: omple TOTS els camps del JSON amb contingut real i concret. Cap camp de text pot quedar buit ni amb el text d'exemple, excepte els que s'indiquen explícitament com a opcionals."
+  ];
+  const dossierRules = [
+    "Competències específiques, criteris d'avaluació i sabers: només de la matèria triada" + (a2 ? " (i de la segona)" : "") + ", 2 a 3 competències, cadascuna amb 1 a 3 criteris amb el codi X.Y oficial i 1 a 3 sabers amb el bloc. No inventis codis; si dubtes, deixa'l buit. A més, recull tots els sabers en el camp sabers.",
+    "La competència digital NO substitueix la matèria: es treballa a través dels descriptors CD1 a CD5 del perfil de sortida (camp descriptors_cd, 2 a 4 descriptors, amb una concreció observable en aquesta situació). No cites el text literal del decret.",
+    "La situació parteix d'un repte o context motivador real i acaba amb un producte final digital que l'alumnat pot mostrar. Les tasques digitals han de servir per aprendre el contingut de la matèria, no ser un afegitó.",
+    "Metodologia: 3 a 5 frases sobre l'enfocament (aprenentatge basat en reptes o projectes, treball cooperatiu, rols, ritme, paper del docent i de l'alumnat) i com s'integra l'ús de les eines.",
+    "Context: 3 a 5 frases que presentin la situació real o el repte a l'alumnat. Resum: 2 o 3 frases."
+  ];
+  const aulaRules = [
+    "Seqüència: exactament " + dur.n + " sessió/ns de 50 minuts (o la durada indicada), amb progressió clara fins al producte final. Cada sessió té fases (Inici, Desenvolupament, Tancament) amb minuts; la descripció de cada fase ha de tenir 2 a 4 frases CONCRETES: què fa el professorat, què fa l'alumnat i quins passos de l'eina es fan (menú o acció real). Cada sessió inclou també una PAUTA PER AL PROFESSORAT: preparació prèvia, 3 a 5 indicacions de gestió d'aula, preguntes clau per fer, errors habituals de l'alumnat amb la solució, i com adaptar-la si hi ha poc temps.",
+    "Recursos per a l'alumnat (camp recursos_alumnat, 3 a 4 elements de tipus diferent entre: enunciat, guia, plantilla, checklist, model): textos per llegir o projectar a la pantalla; han de ser immediatament usables a l'aula.",
+    "MATERIALS (camps materials_necessaris i materials_imprimibles): són OBLIGATORIS i no es poden deixar buits. materials_necessaris llista tot el que cal tenir a punt (eines, fitxers, comptes, dispositius, màquines, materials fungibles, plantilles) amb un detall breu. materials_imprimibles ha de tenir 2 o 3 fulls ja fets: (a) un TUTORIAL pas a pas (tipus «tutorial», mode «passos», 8 a 12 passos numerats) de l'eina principal del format triat, amb accions reals i en l'ordre correcte; per exemple, si el format és presentacions, com crear la presentació, aplicar un tema, afegir imatge, transicions i compartir; si és disseny maker, com dibuixar la peça en un programa de disseny 2D o 3D adequat a la màquina i com preparar l'arxiu; (b) un full de treball o organitzador per planificar el producte en paper (guió, storyboard, croquis amb mesures, esquema), amb espai per escriure; (c) quan encaixi, una llista de verificació o rúbrica per a l'alumnat. Si el format és Material maker, inclou també un full de tipus «proposta» amb 2 o 3 PROPOSTES DE DISSENY concretes i adequades al contingut (què es dissenya, mides aproximades, material i com es relaciona amb el contingut). Fulls amb mode «linies» (n línies), «caselles» (requadre), «taula» (columnes i files buides), «llista» (caselles per marcar), «passos» (llista numerada amb els passos) o «text» (paràgraf). No hi posis respostes resoltes ni contingut que l'alumnat hagi de descobrir."
+  ];
+  const parts = part === "dossier" ? dossierRules : part === "aula" ? aulaRules : dossierRules.concat(aulaRules);
   L.push("REGLES:");
-  L.push("1. Competències específiques, criteris d'avaluació i sabers: només de la matèria triada" + (a2 ? " (i de la segona)" : "") + ", 2 a 3 competències, cadascuna amb 1 a 3 criteris amb el codi X.Y oficial i 1 a 3 sabers amb el bloc. No inventis codis; si dubtes, deixa'l buit.");
-  L.push("2. La competència digital NO substitueix la matèria: es treballa a través dels descriptors CD1 a CD5 del perfil de sortida (camp descriptors_cd, 2 a 4 descriptors, amb una concreció observable en aquesta situació). No cites el text literal del decret.");
-  L.push("3. La situació parteix d'un repte o context motivador real i acaba amb un producte final digital que l'alumnat pot mostrar. Les tasques digitals han de servir per aprendre el contingut de la matèria, no ser un afegitó.");
-  L.push("4. Eines: fes servir només " + (f.eco === "neutre" ? "tipus d'eina genèrics" : "eines de l'ecosistema triat") + " i funcions que existeixen. No inventis botons, menús ni versions. Si una funció pot dependre de la configuració del centre o de l'edat de l'alumnat, indica-ho al camp seguretat.");
-  L.push("5. Edat: " + (f.stage === "pri" ? "és Primària: ús guiat i en entorns supervisats, textos breus, passos molt concrets, teclat i ratolí adequats a l'edat" + (f.level === "inicial" ? "; al primer cicle l'alumnat escriu molt poc i el docent modela cada pas" : "") + ", comptes sempre del centre i gestionats pel professorat." : "és ESO: autonomia creixent, treball per equips amb rols, ús crític i responsable, i comptes del centre."));
-  L.push("6. Privadesa i seguretat: no demanis dades personals de l'alumnat; fes servir dades i casos fictis quan calgui. Indica permisos de compartició (visualització, comentari, edició) i el que cal tenir present amb comptes, imatges i publicació.");
-  L.push("7. Seqüència: exactament " + dur.n + " sessió/ns de 50 minuts (o la durada indicada), cadascuna amb fases (Inici, Desenvolupament, Tancament) amb minuts, eines concretes, agrupament i com s'avalua. Progressió clara fins al producte final.");
-  L.push("8. Recursos per a l'alumnat (camp recursos_alumnat, 3 a 4 elements de tipus diferent entre: enunciat, guia, plantilla, checklist, model): són textos per llegir o projectar a la pantalla: enunciat del repte; guia pas a pas de l'eina amb passos curts; llista de verificació d'autoavaluació; un model d'exemple petit quan encaixi. El contingut ha de ser immediatament usable a l'aula.");
-  L.push("8b. Materials per imprimir (camp materials_imprimibles): 0 a 3 fulls en paper, NOMÉS quan realment aporten valor segons el format o la tasca; si no n'aporten, deixa'l buit []. Exemples: organitzador gràfic o esborrany en paper abans de passar-ho a digital (guió d'una presentació, storyboard d'un vídeo, esquema d'una pàgina web, croquis amb mesures per a una peça maker), registre de fonts consultades, fitxa de seguretat i normes, cartell de rols de l'equip, plantilla de planificació. Cada full té títol, instruccions breus per a l'alumnat i 2 a 5 apartats amb espai per escriure: mode «linies» (n línies en blanc), «caselles» (requadre per dibuixar o escriure), «taula» (columnes i files buides) o «llista» (caselles per marcar). No hi posis respostes ja resoltes ni contingut que l'alumnat hagi de descobrir.");
-  L.push("9. Comprova que tot dada, resposta o exemple és correcte. El català ha de ser correcte i natural. Llenguatge inclusiu: «el professorat», «l'alumnat»; si t'adreces al docent en singular, «professor/a» o «mestre/a" + (f.stage === "pri" ? "" : "") + "», mai només el masculí.");
+  common.concat(parts).forEach((r, i) => L.push((i + 1) + ". " + r));
   L.push("");
-  L.push("FORMAT: respon NOMÉS amb un objecte JSON vàlid (sense markdown ni comentaris), amb exactament aquestes claus. Els textos entre < > expliquen què cal posar; no els copiïs:");
-  L.push(JSON.stringify({
-    titol: "<títol breu i atractiu>", subtitol: "<una frase>",
-    resum: "<2 o 3 frases: de què va i què aprenen>", context: "<situació o repte motivador per a l'alumnat>",
-    producte_final: "<producte digital concret>", temporitzacio: "<sessions i durada>",
+  const T = {
+    titol: "<títol breu i atractiu>", subtitol: "<una frase>", resum: "<2 o 3 frases: de què va i què aprenen>", context: "<situació o repte motivador per a l'alumnat, 3 a 5 frases>",
+    producte_final: "<producte digital concret>", temporitzacio: "<sessions i durada>", metodologia: "<enfocament metodològic, 3 a 5 frases>",
     competencies_clau: [{ codi: "CD", nom: "<nom>", descriptor: "<concreció en aquesta situació>" }],
     descriptors_cd: [{ codi: "CD2", concrecio: "<què fa l'alumnat, observable>" }],
     competencies_especifiques: [{ area: "<matèria>", numero: "<n>", text: "<formulació>", criteris: [{ codi: "<X.Y>", text: "<criteri>" }], sabers: ["<bloc: saber>"] }],
+    sabers: ["<bloc: saber de la matèria que es treballa>"],
     objectius: ["<3 o 4 objectius d'aprenentatge observables>"],
     eines: [{ eina: "<nom de l'eina>", us: "<per a què s'usa en aquesta situació>" }],
-    sessions: [{ titol: "<títol>", objectius: "<objectius de la sessió>", agrupament: "<agrupament>", eines: "<eines de la sessió>", avaluacio: "<com s'avalua>", fases: [{ fase: "Inici", minuts: 10, descripcio: "<què fan>" }, { fase: "Desenvolupament", minuts: 30, descripcio: "<què fan>" }, { fase: "Tancament", minuts: 10, descripcio: "<què fan>" }] }],
-    recursos_alumnat: [{ tipus: "enunciat | guia | plantilla | checklist | model", titol: "<títol>", descripcio: "<una frase per a l'alumnat>", passos: ["<pas o element numerat, curt>"], contingut: ["<apartats, diapositives o punts de verificació>"] }],
-    materials_imprimibles: [{ tipus: "fitxa | organitzador | plantilla | cartell | registre", titol: "<títol del full>", instruccions: "<què ha de fer l'alumnat, 1 o 2 frases>", nota_docent: "<com usar-lo, opcional>", apartats: [{ titol: "<títol de l'apartat>", mode: "linies | caselles | taula | llista", linies: 3, columnes: ["<capçalera>"], files: 4, elements: ["<element per marcar>"], text: "<text breu opcional>" }] }],
     seguretat: ["<consell de seguretat, privadesa o benestar concret per a aquesta situació>"],
-    instruments: ["<instrument d'avaluació>"],
-    connexions: ["<connexió amb altres matèries o eixos>"],
+    instruments: ["<instrument d'avaluació>"], connexions: ["<connexió amb altres matèries o eixos>"],
+    sessions: [{ titol: "<títol>", objectius: "<objectius de la sessió>", agrupament: "<agrupament>", eines: "<eines de la sessió>", avaluacio: "<com s'avalua>", preparacio: "<què ha de preparar el professorat abans>", pauta_docent: ["<indicació concreta de gestió d'aula>"], preguntes_clau: ["<pregunta per fer a l'alumnat>"], errors_frequents: ["<error habitual i com resoldre'l>"], fases: [{ fase: "Inici", minuts: 10, descripcio: "<2 a 4 frases concretes: què fa el docent, què fa l'alumnat, passos de l'eina>" }, { fase: "Desenvolupament", minuts: 30, descripcio: "<idem>" }, { fase: "Tancament", minuts: 10, descripcio: "<idem>" }] }],
+    recursos_alumnat: [{ tipus: "enunciat | guia | plantilla | checklist | model", titol: "<títol>", descripcio: "<una frase per a l'alumnat>", passos: ["<pas o element numerat, curt>"], contingut: ["<apartats, diapositives o punts de verificació>"] }],
+    materials_necessaris: [{ nom: "<eina, fitxer, màquina o material>", detall: "<per a què i com tenir-lo a punt>" }],
+    materials_imprimibles: [{ tipus: "tutorial | fitxa | organitzador | plantilla | proposta | checklist", titol: "<títol del full>", instruccions: "<què ha de fer l'alumnat, 1 o 2 frases>", nota_docent: "<com usar-lo>", apartats: [{ titol: "<títol de l'apartat>", mode: "passos | linies | caselles | taula | llista | text", linies: 3, columnes: ["<capçalera>"], files: 4, elements: ["<pas numerat, element per marcar o proposta>"], text: "<text breu opcional>" }] }],
     dua: f.dua ? [{ dimensio: "Representació | Acció i expressió | Implicació", estrategies: "<estratègies concretes>" }] : [],
     rubrica: f.rubric ? [{ criteri: "<criteri>", insuficient: "<descriptor>", suficient: "<descriptor>", notable: "<descriptor>", excellent: "<descriptor>" }] : []
-  }, null, 1));
-  L.push("Quantitats: " + dur.n + " sessions, 2 o 3 competències específiques, 2 a 4 descriptors CD, 3 a 5 eines, 3 a 4 recursos per a l'alumnat (amb 4 a 8 passos o elements cadascun), 0 a 3 materials per imprimir, 3 a 5 consells de seguretat, " + (f.dua ? "3 estratègies DUA, " : "dua buit, ") + (f.rubric ? "4 criteris de rúbrica." : "rubrica buida.") + " Sigues concret però concís: cap text de més de 3 frases.");
+  };
+  const keys = part ? KEYS[part] : KEYS.dossier.concat(KEYS.aula), obj = {};
+  keys.forEach((k) => { obj[k] = T[k]; });
+  L.push("FORMAT: respon NOMÉS amb un objecte JSON vàlid (sense markdown ni comentaris), amb exactament aquestes claus. Els textos entre < > expliquen què cal posar; no els copiïs:");
+  L.push(JSON.stringify(obj, null, 1));
+  const qd = "2 o 3 competències específiques, 2 a 4 descriptors CD, 3 a 5 eines, 3 a 5 consells de seguretat, 3 a 5 sabers";
+  const qa = dur.n + " sessions, 3 a 4 recursos per a l'alumnat, 2 a 3 materials per imprimir i 4 a 8 materials necessaris, " + (f.dua ? "3 estratègies DUA, " : "dua buit, ") + (f.rubric ? "4 criteris de rúbrica." : "rubrica buida.");
+  L.push("Quantitats: " + (part === "dossier" ? qd : part === "aula" ? qa : qd + "; " + qa) + (part === "aula" ? " Sigues detallat a la pauta del professorat, als passos dels tutorials i a les fases." : " Sigues concret, amb frases completes."));
   return L.join("\n");
 }
 
@@ -750,15 +772,15 @@ function normalize(d, f) {
   const tip = (t) => { t = s(t).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, ""); return TIPUS[t] ? t : (/guia/.test(t) ? "guia" : /plantilla/.test(t) ? "plantilla" : /check|verific/.test(t) ? "checklist" : /model|exemple/.test(t) ? "model" : "enunciat"); };
   return {
     form: f, meta: { stage: f.stage, level: f.level, area: f.area, area2: f.area2, topic: f.topic, formats: f.formats.slice(), maker: f.maker, duration: f.duration, org: f.org, device: f.device, eco: f.eco },
-    titol: s(d.titol) || "Situació d'aprenentatge digital", subtitol: s(d.subtitol), resum: s(d.resum), context: s(d.context), producte_final: s(d.producte_final), temporitzacio: s(d.temporitzacio),
+    titol: s(d.titol) || "Situació d'aprenentatge digital", subtitol: s(d.subtitol), resum: s(d.resum), metodologia: s(d.metodologia), sabers: l(d.sabers), materials_necessaris: arr(d.materials_necessaris).map((m) => ({ nom: s(m && m.nom), detall: s(m && m.detall) })).filter((m) => m.nom), context: s(d.context), producte_final: s(d.producte_final), temporitzacio: s(d.temporitzacio),
     competencies_clau: arr(d.competencies_clau).map((c) => ({ codi: s(c && c.codi), nom: s(c && c.nom), descriptor: s(c && c.descriptor) })).filter((c) => c.nom || c.codi || c.descriptor),
     descriptors_cd: arr(d.descriptors_cd).map((c) => ({ codi: s(c && c.codi), concrecio: s(c && c.concrecio) })).filter((c) => c.codi || c.concrecio),
     competencies_especifiques: arr(d.competencies_especifiques).map((c) => ({ area: s(c && c.area), numero: s(c && c.numero), text: s(c && c.text), criteris: arr(c && c.criteris).map((k) => ({ codi: s(k && k.codi), text: s(k && k.text) })).filter((k) => k.text), sabers: l(c && c.sabers) })).filter((c) => c.text),
     objectius: l(d.objectius),
     eines: arr(d.eines).map((e) => ({ eina: s(e && e.eina), us: s(e && e.us) })).filter((e) => e.eina),
-    sessions: arr(d.sessions).map((x) => ({ titol: s(x && x.titol), objectius: s(x && x.objectius), agrupament: s(x && x.agrupament), eines: s(x && x.eines), avaluacio: s(x && x.avaluacio), fases: arr(x && x.fases).map((p) => ({ fase: s(p && p.fase), minuts: Number(p && p.minuts) || 0, descripcio: s(p && p.descripcio) })).filter((p) => p.descripcio) })).filter((x) => x.titol || x.fases.length),
+    sessions: arr(d.sessions).map((x) => ({ titol: s(x && x.titol), objectius: s(x && x.objectius), agrupament: s(x && x.agrupament), eines: s(x && x.eines), avaluacio: s(x && x.avaluacio), preparacio: s(x && x.preparacio), pauta_docent: l(x && x.pauta_docent), preguntes_clau: l(x && x.preguntes_clau), errors_frequents: l(x && x.errors_frequents), fases: arr(x && x.fases).map((p) => ({ fase: s(p && p.fase), minuts: Number(p && p.minuts) || 0, descripcio: s(p && p.descripcio) })).filter((p) => p.descripcio) })).filter((x) => x.titol || x.fases.length),
     recursos_alumnat: arr(d.recursos_alumnat).map((r) => ({ tipus: tip(r && r.tipus), titol: s(r && r.titol), descripcio: s(r && r.descripcio), passos: l(r && r.passos), contingut: l(r && r.contingut) })).filter((r) => r.titol || r.passos.length || r.contingut.length),
-    materials_imprimibles: arr(d.materials_imprimibles).map((m) => ({ tipus: s(m && m.tipus).split(/[\s|/]/)[0].toLowerCase() || "fitxa", titol: s(m && m.titol), instruccions: s(m && m.instruccions), nota_docent: s(m && m.nota_docent), apartats: arr(m && m.apartats).map((p) => { const mode = s(p && p.mode).toLowerCase(); return { titol: s(p && p.titol), mode: ["linies", "caselles", "taula", "llista"].indexOf(mode) >= 0 ? mode : "linies", linies: Math.max(1, Math.min(12, Number(p && p.linies) || 3)), columnes: l(p && p.columnes).slice(0, 6), files: Math.max(1, Math.min(12, Number(p && p.files) || 4)), elements: l(p && p.elements), text: s(p && p.text) }; }).filter((p) => p.titol || p.text || p.elements.length || p.columnes.length) })).filter((m) => m.titol && m.apartats.length),
+    materials_imprimibles: arr(d.materials_imprimibles).map((m) => ({ tipus: s(m && m.tipus).split(/[\s|/]/)[0].toLowerCase() || "fitxa", titol: s(m && m.titol), instruccions: s(m && m.instruccions), nota_docent: s(m && m.nota_docent), apartats: arr(m && m.apartats).map((p) => { const mode = s(p && p.mode).toLowerCase(); return { titol: s(p && p.titol), mode: ["linies", "caselles", "taula", "llista", "passos", "text"].indexOf(mode) >= 0 ? mode : "linies", linies: Math.max(1, Math.min(12, Number(p && p.linies) || 3)), columnes: l(p && p.columnes).slice(0, 6), files: Math.max(1, Math.min(12, Number(p && p.files) || 4)), elements: l(p && p.elements), text: s(p && p.text) }; }).filter((p) => p.titol || p.text || p.elements.length || p.columnes.length) })).filter((m) => m.titol && m.apartats.length),
     seguretat: l(d.seguretat), instruments: l(d.instruments), connexions: l(d.connexions),
     dua: arr(d.dua).map((x) => ({ dimensio: s(x && x.dimensio), estrategies: s(x && x.estrategies) })).filter((x) => x.estrategies),
     rubrica: arr(d.rubrica).map((x) => ({ criteri: s(x && x.criteri), insuficient: s(x && x.insuficient), suficient: s(x && x.suficient), notable: s(x && x.notable), excellent: s(x && x.excellent) })).filter((x) => x.criteri)
@@ -790,14 +812,18 @@ function tabSituacio(a) {
     (c.sabers.length ? '<p class="mini">Sabers</p>' + ul(c.sabers) : "") + "</div>").join("");
   const ei = a.eines.map((e) => "<tr><td><b>" + esc(e.eina) + "</b></td><td>" + esc(e.us) + "</td></tr>").join("");
   return (a.resum ? '<div class="callout" style="margin-bottom:22px">' + esc(a.resum) + "</div>" : "") +
-    sec("Context i repte", a.context ? "<p>" + esc(a.context) + "</p>" : "") + sec("Producte final", a.producte_final ? "<p>" + esc(a.producte_final) + "</p>" : "") +
+    sec("Context i repte", a.context ? "<p>" + esc(a.context) + "</p>" : "") + sec("Metodologia", a.metodologia ? "<p>" + esc(a.metodologia) + "</p>" : "") + sec("Producte final", a.producte_final ? "<p>" + esc(a.producte_final) + "</p>" : "") +
     sec("Objectius d'aprenentatge", ul(a.objectius)) + sec("Eines digitals", ei ? '<div class="table-scroll"><table class="rub tools"><tbody>' + ei + "</tbody></table></div>" : "") +
     sec("Competència digital (perfil de sortida)", cd ? '<ul class="plain">' + cd + "</ul>" : "") + sec("Competències clau", cc ? '<ul class="plain">' + cc + "</ul>" : "") +
-    sec("Competències específiques, criteris i sabers", ce) + sec("Connexions", ul(a.connexions));
+    sec("Competències específiques i criteris d'avaluació", ce) + sec("Sabers", ul(a.sabers)) + sec("Connexions", ul(a.connexions));
+}
+function pautaHTML(x) {
+  if (!(x.preparacio || x.pauta_docent.length || x.preguntes_clau.length || x.errors_frequents.length)) return "";
+  return '<details class="pauta" open><summary>Pauta per al professorat</summary>' + (x.preparacio ? '<p class="mini">Abans de la sessió</p><p>' + esc(x.preparacio) + "</p>" : "") + (x.pauta_docent.length ? '<p class="mini">Gestió de l\'aula</p>' + ul(x.pauta_docent) : "") + (x.preguntes_clau.length ? '<p class="mini">Preguntes clau</p>' + ul(x.preguntes_clau) : "") + (x.errors_frequents.length ? '<p class="mini">Errors habituals</p>' + ul(x.errors_frequents) : "") + "</details>";
 }
 function tabSequencia(a) {
   const s = a.sessions.map((x, i) => '<div class="ses"><h4>Sessió ' + (i + 1) + (x.titol ? ". " + esc(x.titol) : "") + '</h4><p class="meta">' + [x.agrupament, x.eines].filter(Boolean).map(esc).join(" · ") + "</p>" + (x.objectius ? "<p>" + esc(x.objectius) + "</p>" : "") +
-    x.fases.map((p) => '<p class="fase"><b>' + esc(p.fase) + (p.minuts ? " · " + p.minuts + " min" : "") + ".</b> " + esc(p.descripcio) + "</p>").join("") + (x.avaluacio ? '<p class="mini">Avaluació: ' + esc(x.avaluacio) + "</p>" : "") + "</div>").join("");
+    x.fases.map((p) => '<p class="fase"><b>' + esc(p.fase) + (p.minuts ? " · " + p.minuts + " min" : "") + ".</b> " + esc(p.descripcio) + "</p>").join("") + (x.avaluacio ? '<p class="mini">Avaluació: ' + esc(x.avaluacio) + "</p>" : "") + pautaHTML(x) + "</div>").join("");
   return (a.temporitzacio ? '<p class="meta" style="margin-bottom:14px">' + esc(a.temporitzacio) + "</p>" : "") + (s || "<p>No s'ha rebut la seqüència.</p>") + sec("Seguretat, privadesa i benestar digital", ul(a.seguretat));
 }
 function tabRecursos(a) {
@@ -811,13 +837,16 @@ function sheetBody(m, forPrint) {
     if (p.text) body += "<p>" + esc(p.text) + "</p>";
     if (p.mode === "caselles") body += '<div class="dbox"></div>';
     else if (p.mode === "taula") { const c = p.columnes.length ? p.columnes : ["", ""]; body += '<table class="sh-tb"><thead><tr>' + c.map((x) => "<th>" + esc(x) + "</th>").join("") + "</tr></thead><tbody>" + Array.from({ length: p.files }, () => "<tr>" + c.map(() => "<td>&nbsp;</td>").join("") + "</tr>").join("") + "</tbody></table>"; }
+    else if (p.mode === "passos") body += "<ol class=\"sh-st\">" + p.elements.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ol>";
+    else if (p.mode === "text") body += "";
     else if (p.mode === "llista") body += '<ul class="chk">' + p.elements.map((x) => "<li>" + esc(x) + "</li>").join("") + "</ul>";
     else body += Array.from({ length: p.linies }, () => '<div class="ln"></div>').join("");
     return '<div class="sh-ap">' + (p.titol ? "<h4>" + esc(p.titol) + "</h4>" : "") + body + "</div>";
   }).join("");
 }
+function necHTML(a) { return a.materials_necessaris.length ? '<div class="sheet nec"><span class="lvl">Cal tenir a punt</span><ul class="plain">' + a.materials_necessaris.map((m) => "<li><b>" + esc(m.nom) + ".</b> " + esc(m.detall) + "</li>").join("") + "</ul></div>" : ""; }
 function tabMaterials(a) {
-  return '<p class="hint" style="margin-bottom:14px">Fulls per imprimir. Cada full comença en una pàgina nova al document que pots descarregar.</p>' + a.materials_imprimibles.map((m) => '<div class="sheet"><span class="lvl">' + esc(m.tipus) + "</span><h3>" + esc(m.titol) + "</h3>" + (m.nota_docent ? '<p class="hint">Per al professorat: ' + esc(m.nota_docent) + "</p>" : "") + sheetBody(m) + "</div>").join("");
+  return necHTML(a) + '<p class="hint" style="margin-bottom:14px">Fulls per imprimir. Cada full comença en una pàgina nova al document que pots descarregar.</p>' + a.materials_imprimibles.map((m) => '<div class="sheet"><span class="lvl">' + esc(m.tipus) + "</span><h3>" + esc(m.titol) + "</h3>" + (m.nota_docent ? '<p class="hint">Per al professorat: ' + esc(m.nota_docent) + "</p>" : "") + sheetBody(m) + "</div>").join("");
 }
 function tabAvaluacio(a) {
   const rub = a.rubrica.length ? '<div class="table-scroll"><table class="rub"><thead><tr><th>Criteri</th><th>Insuficient</th><th>Suficient</th><th>Notable</th><th>Excel·lent</th></tr></thead><tbody>' + a.rubrica.map((x) => "<tr><td><b>" + esc(x.criteri) + "</b></td><td>" + esc(x.insuficient) + "</td><td>" + esc(x.suficient) + "</td><td>" + esc(x.notable) + "</td><td>" + esc(x.excellent) + "</td></tr>").join("") + "</tbody></table></div>" : "";
@@ -828,7 +857,7 @@ const TABS = [["situacio", "Situació"], ["sequencia", "Seqüència"], ["recurso
 function renderResult() {
   const root = $("result");
   if (state.busy) {
-    root.innerHTML = '<div class="panel busy-box"><h2 id="busyLabel">Dissenyant la situació d\'aprenentatge…</h2><p>' + (state.refining ? "Aplicant els canvis demanats." : "Pot trigar entre un i dos minuts. Es genera de zero només amb les dades del formulari.") + '</p><div class="progress" aria-hidden="true"><i style="width:' + Math.max(4, state.progress) + '%"></i></div><p style="margin-top:16px"><button type="button" class="btn sm" data-act="stop">Atura</button></p></div>';
+    root.innerHTML = '<div class="panel busy-box"><h2 id="busyLabel">' + esc(state.stepTxt || "Dissenyant la situació d\'aprenentatge…") + '</h2><p>' + (state.refining ? "Aplicant els canvis demanats." : "Pot trigar entre un i dos minuts. Es genera de zero només amb les dades del formulari.") + '</p><div class="progress" aria-hidden="true"><i style="width:' + Math.max(4, state.progress) + '%"></i></div><p style="margin-top:16px"><button type="button" class="btn sm" data-act="stop">Atura</button></p></div>';
     $("genBtn").disabled = true; return;
   }
   $("genBtn").disabled = false;
@@ -838,11 +867,11 @@ function renderResult() {
     return;
   }
   const saved = state.lib.some((x) => x.id === a.id);
-  const hasMat = a.materials_imprimibles.length > 0; if (state.tab === "materials" && !hasMat) state.tab = "situacio";
+  const hasMat = a.materials_imprimibles.length > 0 || a.materials_necessaris.length > 0; if (state.tab === "materials" && !hasMat) state.tab = "situacio";
   const body = state.tab === "materials" ? tabMaterials(a) : state.tab === "sequencia" ? tabSequencia(a) : state.tab === "recursos" ? tabRecursos(a) : state.tab === "avaluacio" ? tabAvaluacio(a) : tabSituacio(a);
   root.innerHTML = (state.error ? '<div class="banner err"><span>' + esc(state.error) + "</span></div>" : "") +
     '<article class="panel"><div class="dossier-head"><div><h2>' + esc(a.titol) + '</h2><p class="sub">' + esc(a.subtitol) + '</p><div class="chips">' + metaChips(a) + '</div></div><div class="actions"><button type="button" class="btn sm" data-act="save"' + (saved ? " disabled" : "") + ">" + (saved ? "Desada" : "Desa a la biblioteca") + '</button><button type="button" class="btn sm" data-act="download">Descarrega el document</button><button type="button" class="btn sm" data-act="copy">Copia el text</button></div></div>' +
-    robBanner(a) + '<div class="dtabs" role="tablist">' + TABS.filter((t) => t[0] !== "materials" || hasMat).map((t) => '<button type="button" role="tab" data-tab="' + t[0] + '" aria-selected="' + (state.tab === t[0]) + '">' + t[1] + "</button>").join("") + "</div>" + body + "</article>" + refineHTML();
+    (state.partial ? '<div class="banner info"><span>Falten les sessions i els materials.</span><button type="button" class="btn sm" data-act="finish">Genera les sessions i els materials</button></div>' : "") + robBanner(a) + '<div class="dtabs" role="tablist">' + TABS.filter((t) => t[0] !== "materials" || hasMat).map((t) => '<button type="button" role="tab" data-tab="' + t[0] + '" aria-selected="' + (state.tab === t[0]) + '">' + t[1] + "</button>").join("") + "</div>" + body + "</article>" + refineHTML();
 }
 function robBanner(a) {
   if (arr(a.meta.formats).indexOf("robotica") < 0) return "";
@@ -867,33 +896,62 @@ const ERR = {
 const errText = (e) => (ERR[e && e.code] || ERR.upstream_error) + (e && e.detail ? " (" + e.detail + ")" : "");
 function onProg(u) { state.progress = Math.min(95, Math.round(u.text.length / 140)); const bar = document.querySelector(".progress i"); if (bar) bar.style.width = Math.max(4, state.progress) + "%"; const l = $("busyLabel"); if (l) l.textContent = "Escrivint la situació…"; }
 function scrollToResult() { if (window.matchMedia("(max-width: 960px)").matches) $("result").scrollIntoView({ behavior: "smooth", block: "start" }); }
-async function runModel(prompt, f, refining) {
+const pick = (o, ks) => { const r = {}; ks.forEach((k) => { if (o[k] !== undefined) r[k] = o[k]; }); return r; };
+function setStep(n, txt) { state.step = n; state.stepTxt = txt; const l = $("busyLabel"); if (l) l.textContent = txt; }
+function mkProg(base, span) { return (u) => { state.progress = Math.min(base + span, base + Math.round(u.text.length / 160 * span / 10)); const bar = document.querySelector(".progress i"); if (bar) bar.style.width = Math.max(4, state.progress) + "%"; }; }
+async function callPart(prompt, base, span) {
+  const data = await sample.json(prompt, { signal: ctl.signal, cache: false, onText: mkProg(base, span) });
+  if (!data || typeof data !== "object") throw { code: "invalid_json", detail: "no és un objecte" };
+  return unwrapAct(data);
+}
+async function runModel(f, refining, txt) {
   await ensureCaps();
   if (!sample) { const m = $("availMsg"); m.textContent = "Aquesta vista no pot generar situacions. Obre l'app des de Claude."; m.hidden = false; return; }
   $("availMsg").hidden = true; ctl = new AbortController();
-  state.refining = !!refining; state.busy = true; state.progress = 0; state.error = null;
+  const prev = state.current, raw = refining && prev ? toRaw(prev) : null;
+  const modTxt = (what, o) => "\n\nMODIFICACIÓ D'UNA SITUACIÓ JA GENERADA\nAquesta és la " + what + " actual, en el mateix format JSON:\n" + JSON.stringify(o) + "\n\nCANVIS DEMANATS PEL PROFESSORAT: «" + txt + "»\n\nAplica exactament aquests canvis i mantén sense canviar el que no s'ha demanat canviar. Respon amb el JSON complet d'aquesta part.";
+  state.refining = !!refining; state.busy = true; state.progress = 0; state.error = null; state.stepTxt = "Pas 1 de 2: planificant la situació…";
   renderResult(); scrollToResult();
+  let d1 = null;
   try {
-    const data = await sample.json(prompt, { signal: ctl.signal, cache: false, onText: onProg });
-    if (!data || typeof data !== "object") throw { code: "invalid_json", detail: "no és un objecte" };
-    const act = normalize(unwrapAct(data), f);
-    if (!act.objectius.length && !act.sessions.length) throw { code: "invalid_json", detail: "resposta sense contingut" };
-    if (refining) { state.prev = state.current; state.refineText = ""; } else state.prev = null;
+    d1 = await callPart(buildPrompt(f, "dossier") + (raw ? modTxt("planificació", pick(raw, KEYS.dossier)) : ""), 0, 45);
+    if (!arr(d1.objectius).length && !d1.context && !d1.resum) throw { code: "invalid_json", detail: "planificació sense contingut" };
+    setStep(2, "Pas 2 de 2: sessions i materials…"); state.progress = 50;
+    const ctx = "\n\nPLANIFICACIÓ JA FETA (la seqüència i els materials han de ser coherents amb aquestes dades):\n" + JSON.stringify(pick(d1, ["titol", "resum", "context", "producte_final", "metodologia", "objectius", "eines", "descriptors_cd"]));
+    const d2 = await callPart(buildPrompt(f, "aula") + ctx + (raw ? modTxt("seqüència, recursos i materials", pick(raw, KEYS.aula)) : ""), 50, 45);
+    const act = normalize(Object.assign({}, d1, d2), f);
+    if (!act.sessions.length) throw { code: "invalid_json", detail: "sessions buides" };
+    if (refining) state.refineText = ""; state.prev = refining ? prev : null;
     state.current = act; state.source = refining ? "modificada" : "generada"; state.tab = "situacio"; state.busy = false; state.refining = false; stat("act");
     renderResult(); scrollToResult();
   } catch (e) {
     state.busy = false; state.refining = false;
-    state.error = e && e.code === "cancelled" ? null : errText(e);
+    if (e && e.code === "cancelled") state.error = null;
+    else {
+      state.error = errText(e);
+      if (d1 && !refining) { const act = normalize(d1, f); state.current = act; state.partial = f; state.tab = "situacio"; state.error += " La planificació ha quedat feta: pots tornar a demanar les sessions i els materials."; }
+    }
     renderResult();
   } finally { ctl = null; }
 }
-async function generate() { const f = readForm(); if (!validate(f)) return; await runModel(buildPrompt(f), f, false); }
+async function generate() { const f = readForm(); if (!validate(f)) return; state.partial = null; await runModel(f, false); }
 async function refine() {
   const a = state.current, ta = $("refineText"), txt = ta ? ta.value.trim() : "";
   if (!a) return; if (!txt) { if (ta) ta.focus(); return; }
   const f = a.form || Object.assign(readForm(), a.meta, { dua: a.dua.length > 0, rubric: a.rubrica.length > 0 });
-  const p = buildPrompt(f) + "\n\nMODIFICACIÓ D'UNA SITUACIÓ JA GENERADA\nAquesta és la situació actual, en el mateix format JSON:\n" + JSON.stringify(toRaw(a)) + "\n\nCANVIS DEMANATS PEL PROFESSORAT: «" + txt + "»\n\nAplica exactament aquests canvis a tota la situació (seqüència, recursos, avaluació i qualsevol apartat afectat) perquè tot sigui coherent. Mantén sense canviar el que no s'ha demanat canviar. Si els canvis contradiuen el currículum o la seguretat digital, aplica'ls de la manera més propera possible i respecta la resta de regles. Respon amb el JSON complet.";
-  await runModel(p, f, true);
+  await runModel(f, true, txt);
+}
+async function finishPartial() {
+  const a = state.current, f = state.partial || a.form; if (!a || !f) return;
+  await ensureCaps(); if (!sample) return;
+  ctl = new AbortController(); state.busy = true; state.progress = 50; state.error = null; state.stepTxt = "Pas 2 de 2: sessions i materials…"; renderResult();
+  try {
+    const ctx = "\n\nPLANIFICACIÓ JA FETA (la seqüència i els materials han de ser coherents amb aquestes dades):\n" + JSON.stringify(pick(toRaw(a), ["titol", "resum", "context", "producte_final", "metodologia", "objectius", "eines", "descriptors_cd"]));
+    const d2 = await callPart(buildPrompt(f, "aula") + ctx, 50, 45);
+    const act = normalize(Object.assign({}, toRaw(a), d2), f);
+    if (!act.sessions.length) throw { code: "invalid_json", detail: "sessions buides" };
+    state.current = act; state.partial = null; state.busy = false; state.tab = "sequencia"; stat("act"); renderResult();
+  } catch (e) { state.busy = false; state.error = e && e.code === "cancelled" ? null : errText(e); renderResult(); } finally { ctl = null; }
 }
 
 /* ---------- Text, descàrrega i document ---------- */
@@ -904,6 +962,7 @@ function plainText(a) {
   L.push("", "COMPETÈNCIES ESPECÍFIQUES"); a.competencies_especifiques.forEach((c) => { L.push("- " + (c.area ? c.area + " " : "") + "CE" + c.numero + ". " + c.text); c.criteris.forEach((k) => L.push("    " + k.codi + " " + k.text)); c.sabers.forEach((k) => L.push("    Saber: " + k)); });
   L.push("", "SEQÜÈNCIA"); a.sessions.forEach((s, i) => { L.push("Sessió " + (i + 1) + ". " + s.titol + " (" + [s.agrupament, s.eines].filter(Boolean).join(" · ") + ")"); s.fases.forEach((p) => L.push("  " + p.fase + (p.minuts ? " " + p.minuts + " min" : "") + ": " + p.descripcio)); });
   L.push("", "RECURSOS PER A L'ALUMNAT"); a.recursos_alumnat.forEach((r) => { L.push(TIPUS[r.tipus] + ": " + r.titol, r.descripcio); r.passos.forEach((p, i) => L.push("  " + (i + 1) + ". " + p)); r.contingut.forEach((p) => L.push("  - " + p)); });
+  if (a.materials_necessaris.length) { L.push("", "MATERIALS NECESSARIS"); a.materials_necessaris.forEach((m) => L.push("- " + m.nom + ": " + m.detall)); }
   if (a.materials_imprimibles.length) { L.push("", "MATERIALS PER IMPRIMIR"); a.materials_imprimibles.forEach((m) => { L.push(m.titol, m.instruccions); m.apartats.forEach((p) => L.push("  - " + p.titol + (p.columnes.length ? " (" + p.columnes.join(" | ") + ")" : "") + (p.elements.length ? ": " + p.elements.join("; ") : ""))); }); }
   L.push("", "SEGURETAT I PRIVADESA"); a.seguretat.forEach((x) => L.push("- " + x));
   L.push("", "AVALUACIÓ"); a.instruments.forEach((x) => L.push("- " + x)); a.rubrica.forEach((x) => L.push("- " + x.criteri + " | Insuficient: " + x.insuficient + " | Suficient: " + x.suficient + " | Notable: " + x.notable + " | Excel·lent: " + x.excellent));
@@ -923,13 +982,13 @@ function printableHTML(a) {
   const ce = a.competencies_especifiques.map((c) => "<p><b>" + esc((c.area ? c.area + " · " : "") + "CE" + c.numero) + ".</b> " + esc(c.text) + "</p>" + (c.criteris.length ? "<ul>" + c.criteris.map((k) => "<li>" + (k.codi ? "<b>" + esc(k.codi) + "</b> " : "") + esc(k.text) + "</li>").join("") + "</ul>" : "") + (c.sabers.length ? "<p><i>Sabers:</i></p>" + ulh(c.sabers) : "")).join("");
   const cd = a.descriptors_cd.map((c) => "<li><b>" + esc(c.codi) + ".</b> " + esc(c.concrecio) + "</li>").join("");
   const ei = a.eines.length ? "<table>" + a.eines.map((e) => "<tr><td><b>" + esc(e.eina) + "</b></td><td>" + esc(e.us) + "</td></tr>").join("") + "</table>" : "";
-  const ses = a.sessions.map((x, i) => "<h3>Sessió " + (i + 1) + ". " + esc(x.titol) + "</h3><p class=\"meta\">" + [x.agrupament, x.eines].filter(Boolean).map(esc).join(" · ") + "</p>" + (x.objectius ? "<p>" + esc(x.objectius) + "</p>" : "") + x.fases.map((p) => "<p><b>" + esc(p.fase) + (p.minuts ? " (" + p.minuts + " min)" : "") + ".</b> " + esc(p.descripcio) + "</p>").join("") + (x.avaluacio ? "<p><i>Avaluació: " + esc(x.avaluacio) + "</i></p>" : "")).join("");
+  const ses = a.sessions.map((x, i) => "<h3>Sessió " + (i + 1) + ". " + esc(x.titol) + "</h3><p class=\"meta\">" + [x.agrupament, x.eines].filter(Boolean).map(esc).join(" · ") + "</p>" + (x.objectius ? "<p>" + esc(x.objectius) + "</p>" : "") + x.fases.map((p) => "<p><b>" + esc(p.fase) + (p.minuts ? " (" + p.minuts + " min)" : "") + ".</b> " + esc(p.descripcio) + "</p>").join("") + (x.avaluacio ? "<p><i>Avaluació: " + esc(x.avaluacio) + "</i></p>" : "") + (x.preparacio || x.pauta_docent.length || x.errors_frequents.length ? "<p><b>Pauta per al professorat.</b> " + esc(x.preparacio) + "</p>" + ulh(x.pauta_docent) + (x.preguntes_clau.length ? "<p><i>Preguntes clau</i></p>" + ulh(x.preguntes_clau) : "") + (x.errors_frequents.length ? "<p><i>Errors habituals</i></p>" + ulh(x.errors_frequents) : "") : "")).join("");
   const res = a.recursos_alumnat.map((r) => '<div class="res"><small>' + esc(TIPUS[r.tipus]) + "</small><h3>" + esc(r.titol) + "</h3>" + (r.descripcio ? "<p>" + esc(r.descripcio) + "</p>" : "") + (r.passos.length ? "<ol>" + r.passos.map((p) => "<li>" + esc(p) + "</li>").join("") + "</ol>" : "") + ulh(r.contingut, r.tipus === "checklist" ? "chk" : "") + "</div>").join("");
   const rub = a.rubrica.length ? "<table><tr><th>Criteri</th><th>Insuficient</th><th>Suficient</th><th>Notable</th><th>Excel·lent</th></tr>" + a.rubrica.map((x) => "<tr><td><b>" + esc(x.criteri) + "</b></td><td>" + esc(x.insuficient) + "</td><td>" + esc(x.suficient) + "</td><td>" + esc(x.notable) + "</td><td>" + esc(x.excellent) + "</td></tr>").join("") + "</table>" : "";
   const dua = a.dua.map((d) => "<p><b>" + esc(d.dimensio) + ".</b> " + esc(d.estrategies) + "</p>").join("");
   return '<!doctype html><html lang="ca"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + esc(a.titol) + "</title><style>" + css + "</style></head><body><h1>" + esc(a.titol) + '</h1><p class="sub">' + esc(a.subtitol) + '</p><p class="meta">' + esc(ar ? ar.label : "") + " · " + esc(lv ? lv.name : "") + " · " + esc(m.duration) + " · " + esc(arr(m.formats).map((x) => (fmtById(x) || {}).label).filter(Boolean).join(", ")) + "</p>" +
-    (a.resum ? "<p>" + esc(a.resum) + "</p>" : "") + s("Context i repte", a.context ? "<p>" + esc(a.context) + "</p>" : "") + s("Producte final", a.producte_final ? "<p>" + esc(a.producte_final) + "</p>" : "") + s("Objectius", ulh(a.objectius)) + s("Eines digitals", ei) + s("Competència digital", cd ? "<ul>" + cd + "</ul>" : "") + s("Competències específiques, criteris i sabers", ce) + s("Seqüència didàctica", ses) + s("Seguretat, privadesa i benestar digital", ulh(a.seguretat)) +
-    (res ? '<div class="pb"></div>' + s("Recursos per a l'alumnat", res) : "") + a.materials_imprimibles.map((m) => '<div class="sheet"><h2>' + esc(m.titol) + "</h2>" + sheetBody(m) + "</div>").join("") + (rub || dua || a.instruments.length ? '<div class="pb"></div>' + s("Instruments d'avaluació", ulh(a.instruments)) + s("Rúbrica", rub) + s("Adaptacions DUA", dua) : "") + "</body></html>";
+    (a.resum ? "<p>" + esc(a.resum) + "</p>" : "") + s("Context i repte", a.context ? "<p>" + esc(a.context) + "</p>" : "") + s("Metodologia", a.metodologia ? "<p>" + esc(a.metodologia) + "</p>" : "") + s("Producte final", a.producte_final ? "<p>" + esc(a.producte_final) + "</p>" : "") + s("Objectius", ulh(a.objectius)) + s("Eines digitals", ei) + s("Competència digital", cd ? "<ul>" + cd + "</ul>" : "") + s("Competències específiques, criteris i sabers", ce) + s("Sabers", ulh(a.sabers)) + s("Seqüència didàctica", ses) + s("Seguretat, privadesa i benestar digital", ulh(a.seguretat)) +
+    s("Materials necessaris", a.materials_necessaris.length ? "<ul>" + a.materials_necessaris.map((m) => "<li><b>" + esc(m.nom) + ".</b> " + esc(m.detall) + "</li>").join("") + "</ul>" : "") + (res ? '<div class="pb"></div>' + s("Recursos per a l'alumnat", res) : "") + a.materials_imprimibles.map((m) => '<div class="sheet"><h2>' + esc(m.titol) + "</h2>" + sheetBody(m) + "</div>").join("") + (rub || dua || a.instruments.length ? '<div class="pb"></div>' + s("Instruments d'avaluació", ulh(a.instruments)) + s("Rúbrica", rub) + s("Adaptacions DUA", dua) : "") + "</body></html>";
 }
 async function downloadActivity() {
   await ensureCaps();
@@ -1018,7 +1077,7 @@ async function geminiOnce(prompt, opts) {
   const end = () => { clearTimeout(timer); clearInterval(tick); };
   let resp;
   try {
-    resp = await fetch(WORKER_URL, { method: "POST", signal: ic.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt, kind: opts.kind }) });
+    resp = await fetch(WORKER_URL, { method: "POST", signal: ic.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt, kind: opts.kind || "free" }) });
   } catch (e) { end(); if (ic._to) throw { code: "timeout" }; if (e && e.name === "AbortError") throw { code: "cancelled" }; throw { code: "upstream_error" }; }
   if (!resp.ok) {
     end();
@@ -1155,7 +1214,7 @@ document.addEventListener("click", (e) => {
   if (d.refine === "go") refine(); else if (d.refine === "new") generate();
   else if (d.refine === "undo" && state.prev) { state.current = state.prev; state.prev = null; state.error = null; renderResult(); }
   const act = d.act;
-  if (act === "stop" && ctl) ctl.abort(); else if (act === "save") saveCurrent(); else if (act === "download") downloadActivity(); else if (act === "copy") copyText();
+  if (act === "stop" && ctl) ctl.abort(); else if (act === "save") saveCurrent(); else if (act === "download") downloadActivity(); else if (act === "copy") copyText(); else if (act === "finish") finishPartial();
 });
 document.addEventListener("input", (e) => { if (e.target && e.target.id === "refineText") state.refineText = e.target.value; });
 $("form").addEventListener("submit", (e) => { e.preventDefault(); generate(); });
